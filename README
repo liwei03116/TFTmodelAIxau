@@ -1,0 +1,42 @@
+# TFTmodelAI – AI Trading Bot for XAUUSD (Gold)
+
+[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+Automated trading system using a **Temporal Fusion Transformer (TFT)** with **739K parameters** to predict 15‑minute XAUUSD (Gold) price movements and execute trades via MetaTrader 5.
+
+---
+
+## 🎯 Features
+
+### Core Trading System
+- **AI Model**: Temporal Fusion Transformer (TFT) with 739K parameters.
+- **Timeframe**: 15‑minute bars.
+- **Symbol**: XAUUSD (Gold).
+- **Position Management**: Max 2 positions, same direction only.
+- **Risk Management**: Dynamic position sizing based on AI confidence (0.5%–2% risk).
+- **Market Hours Protection**: Skip first 2h after open, last 1h before close, no weekends.
+
+### Smart Exit Logic
+- Keep winning positions > $100 profit.
+- Close losing positions immediately.
+- Close small winners (<$100) on reversal with ≥65% confidence.
+
+### Daily Limits
+- **Loss Limit**: 4% of account (e.g., $400 on $10k).
+- **Profit Target**: 5% of account (e.g., $500 on $10k).
+
+### Trade Logging
+- Complete 31‑column CSV logging.
+- Captures entry/exit, AI predictions, risk metrics, account state, and outcomes.
+- Enables continuous model improvement through analysis.
+
+### Unified Training & Inference
+- Same feature engineering pipeline for training and live predictions.
+- Artifacts (model checkpoint, scaler, feature manifest) saved automatically.
+- Auto‑detection of latest artifacts in the trading bot.
+
+---
+
+## 📊 System Architecture
