@@ -66,7 +66,7 @@ CONFIG = {
     'learning_rate': 0.0003,
     'max_epochs': 30,
     'gradient_clip_val': 0.1,
-    'early_stop_patience': 8,
+    'early_stop_patience': 999,
     
     # Loss function
     'quantiles': [0.1, 0.5, 0.9],
@@ -350,53 +350,60 @@ def evaluate_model(model, test_df, train_dataset, config):
     test_dataset = TimeSeriesDataSet.from_dataset(train_dataset, test_df, predict=False, stop_randomization=True)
     test_dataloader = test_dataset.to_dataloader(train=False, batch_size=config['batch_size'] * 2, num_workers=0)
     
-    # Get predictions and targets – handle variable return length
+    # Get predictions and targets
     pred_result = model.predict(test_dataloader, return_x=True, return_y=True, mode='quantiles')
     
-    # Unpack safely: first three elements are x, y, out (ignore any extras)
-    if isinstance(pred_result, (tuple, list)):
-        if len(pred_result) < 3:
-            raise ValueError(f"Expected at least 3 values from predict, got {len(pred_result)}")
-        x = pred_result[0]          # input data (not used here)
-        y = pred_result[1]           # target values
-        out = pred_result[2]         # predictions
-        if len(pred_result) > 3:
-            print(f"   Note: predict returned {len(pred_result)} values, using first three.")
-    elif isinstance(pred_result, dict):
-        # Some versions return a dict
-        x = pred_result.get('x')
-        y = pred_result.get('y')
-        out = pred_result.get('prediction')
-        if None in (x, y, out):
-            raise ValueError("Dict result missing one of 'x', 'y', 'prediction'")
+    # --- Extraction logic (based on observed structure) ---
+    # pred_result is a Prediction object of length 5:
+    #   [0] prediction tensor (batch, horizon, quantiles)
+    #   [1] dict with input data (not needed)
+    #   [2] None
+    #   [3] None
+    #   [4] tuple (target, weight) – we need the first element
+    
+    # Extract prediction tensor
+    out = pred_result[0]  # shape (batch, horizon, quantiles)
+    
+    # Extract target from last element
+    last = pred_result[-1]  # tuple (target, weight)
+    if isinstance(last, (tuple, list)) and len(last) > 0:
+        target_tensor = last[0]  # shape (batch, horizon)
     else:
-        raise TypeError(f"Unexpected return type from predict: {type(pred_result)}")
+        raise ValueError("Unexpected format for target in pred_result[-1]")
     
     # Convert to numpy
-    # y is often a tuple (target, weight) – extract the target (first element)
-    if isinstance(y, (tuple, list)):
-        actuals = y[0].cpu().numpy()
+    actuals = target_tensor.cpu().numpy()   # shape (batch, horizon)
+    pred_output = out.cpu().numpy()         # shape (batch, horizon, quantiles)
+    
+    # Take the last horizon step for both actuals and predictions
+    # (we predict 3 steps ahead, and we want the final step forecast)
+    if actuals.ndim == 2 and actuals.shape[1] == config['horizon_bars']:
+        actuals = actuals[:, -1]            # shape (batch,)
     else:
-        actuals = y.cpu().numpy()
+        # Fallback: if shape is unexpected, try to flatten
+        if actuals.ndim > 1 and actuals.shape[1] == 1:
+            actuals = actuals[:, 0]
+        else:
+            print(f"⚠️  Unexpected actuals shape: {actuals.shape}, attempting to use as is")
     
-    pred_output = out.cpu().numpy()
-    
-    # Handle different output shapes (batch, horizon, quantiles) or (batch, quantiles)
+    # Extract median quantile (index 1) for the last horizon step
     if pred_output.ndim == 3:
-        # Take the last prediction step (index -1) as the forecast for the horizon
         preds_q50 = pred_output[:, -1, 1]   # shape (batch,)
     elif pred_output.ndim == 2:
         preds_q50 = pred_output[:, 1]       # shape (batch,)
     else:
         preds_q50 = pred_output             # fallback
     
-    # Flatten actuals if needed
-    if actuals.ndim > 1 and actuals.shape[1] == 1:
-        actuals = actuals[:, 0]
+    # Ensure 1D
     if preds_q50.ndim > 1 and preds_q50.shape[1] == 1:
         preds_q50 = preds_q50[:, 0]
     
-    # Calculate errors
+    # Ensure same length
+    min_len = min(len(actuals), len(preds_q50))
+    actuals = actuals[:min_len]
+    preds_q50 = preds_q50[:min_len]
+    
+    # Calculate metrics
     mae = np.mean(np.abs(actuals - preds_q50))
     rmse = np.sqrt(np.mean((actuals - preds_q50) ** 2))
     mape = np.mean(np.abs((actuals - preds_q50) / (actuals + 1e-8))) * 100
